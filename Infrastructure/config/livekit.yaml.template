@@ -1,0 +1,24 @@
+port: 7880
+bind_addresses:
+  - ""
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+
+redis:
+  address: redis:6379
+
+keys:
+  ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+
+# Tell LiveKit to POST room/participant lifecycle events to our backend.
+# This is how we learn a call started/ended so we can start track egress
+# and enqueue the composite job.
+webhook:
+  api_key: ${LIVEKIT_API_KEY}
+  urls:
+    - http://communication:3000/webhooks/livekit
+
+room:
+  auto_create: true

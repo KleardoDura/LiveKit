@@ -1,0 +1,6 @@
+# Keep this folder in git, but never commit the actual CA files dropped here —
+# they are environment-specific (and the cert may be sensitive). Each build host
+# supplies its own *.crt.
+*
+!.gitignore
+!.gitkeep

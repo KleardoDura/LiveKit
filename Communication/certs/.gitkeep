@@ -1,0 +1,4 @@
+# Drop your corporate TLS-inspection root CA here as *.crt (PEM) files.
+# The Dockerfile installs them into the build image's trust store so
+# `dotnet restore` can validate HTTPS through an intercepting proxy.
+# Leave this placeholder so the folder always exists.

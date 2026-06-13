@@ -1,0 +1,128 @@
+services:
+  # ---- coordination + storage ----
+  redis:
+    image: redis:7-alpine
+    container_name: vr-redis
+    command: redis-server --bind 0.0.0.0
+    networks: [vrnet]
+
+  # The database is your EXISTING SQL Server container (`db-ievp`), which is NOT
+  # managed by this compose project — it is never created, restarted, or removed
+  # by `docker compose up/down` here. Services reach it at ${DB_HOST}:${DB_PORT}
+  # (set in .env to the host/LAN IP, since db-ievp publishes 0.0.0.0:1433).
+  #
+  # `db-init` is a one-shot, run-on-demand helper that applies the schema
+  # (database + tables + seed) to that existing server. It is behind the "init"
+  # profile, so it does NOT run on a normal `docker compose up` — run it yourself
+  # ONCE to set up the schema:
+  #     docker compose --profile init run --rm db-init
+  # The script is idempotent (CREATE ... IF NOT EXISTS), so re-running is safe and
+  # never drops your database or data.
+  db-init:
+    image: mcr.microsoft.com/mssql-tools18
+    container_name: vr-db-init
+    profiles: ["init"]
+    restart: "no"
+    env_file: .env
+    entrypoint: >
+      /bin/bash -c "
+      for i in $$(seq 1 60); do
+        /opt/mssql-tools18/bin/sqlcmd -S $${DB_HOST},$${DB_PORT} -U $${DB_USER} -P \"$${DB_PASSWORD}\" -C -Q 'SELECT 1' && break;
+        echo waiting for sql server...; sleep 2;
+      done;
+      /opt/mssql-tools18/bin/sqlcmd -S $${DB_HOST},$${DB_PORT} -U $${DB_USER} -P \"$${DB_PASSWORD}\" -C -i /schema.sql;
+      echo db-init-done;
+      "
+    volumes:
+      - ./db/schema.sqlserver.sql:/schema.sql:ro
+    networks: [vrnet]
+
+  minio:
+    image: minio/minio:latest
+    container_name: vr-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:-minioadmin}
+    ports:
+      - "7002:9000"
+      - "7003:9001"
+    # Persistent data lives outside the working dir, under /opt/ievp on the host.
+    volumes:
+      - /opt/ievp/minio-data:/data
+    networks: [vrnet]
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: vr-minio-init
+    depends_on: [minio]
+    entrypoint: >
+      /bin/sh -c "
+      until (mc alias set local http://minio:9000 ${MINIO_USER:-minioadmin} ${MINIO_PASSWORD:-minioadmin}) do echo waiting; sleep 2; done;
+      mc mb -p local/raw-tracks;
+      mc mb -p local/recordings;
+      echo buckets-ready; exit 0;
+      "
+    networks: [vrnet]
+
+  # ---- media ----
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: vr-livekit
+    command: --config /etc/livekit.yaml --node-ip ${NODE_IP}
+    depends_on: [redis]
+    ports:
+      - "7000:7880"
+      - "7881:7881"
+      - "7882:7882/udp"
+    volumes:
+      - ./config/livekit.yaml:/etc/livekit.yaml:ro
+    networks: [vrnet]
+
+  egress:
+    image: livekit/egress:latest
+    container_name: vr-egress
+    # track egress does NOT need Chrome, but SYS_ADMIN is harmless and
+    # keeps the option open if you ever add a composite egress.
+    cap_add: [SYS_ADMIN]
+    shm_size: "1gb"
+    environment:
+      EGRESS_CONFIG_FILE: /etc/egress.yaml
+    depends_on: [redis, livekit]
+    volumes:
+      - ./config/egress.yaml:/etc/egress.yaml:ro
+    networks: [vrnet]
+
+  # ---- our service: the Communication module (.NET 8) ----
+  # Single deployable that replaces the old Node backend + worker: it serves the
+  # HTTP API + LiveKit webhooks AND runs the compositing worker in-process
+  # (BackgroundService). Toggle the worker off with RUN_COMPOSITOR=false in .env
+  # to deploy this same image as API-only (then run a second copy as worker-only).
+  communication:
+    # Explicit, stable image tag. Build on a machine that can reach NuGet
+    # (`docker compose build communication`), then `docker save` / `docker load`
+    # it onto a locked-down prod server and run with `docker compose up -d`
+    # (NO --build) — compose reuses this image instead of rebuilding.
+    image: ievp-communication:latest
+    build:
+      context: ../Communication
+      # Build using the host network so `dotnet restore` can reach NuGet even
+      # when the build container's DNS can't (common with systemd-resolved hosts).
+      network: host
+    container_name: vr-communication
+    env_file: .env
+    # No depends_on the DB: it's an external container. The app retries the SQL
+    # Server connection on startup, so it tolerates the DB coming up later.
+    depends_on: [redis, livekit, minio]
+    ports:
+      - "7001:3000"
+    # ffmpeg compositing is CPU heavy; cap so it can't starve the host.
+    deploy:
+      resources:
+        limits:
+          cpus: "8"
+    networks: [vrnet]
+
+networks:
+  vrnet:
+    driver: bridge

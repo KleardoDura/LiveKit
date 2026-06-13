@@ -1,0 +1,73 @@
+###############################################################################
+# Communication / Infrastructure — repo .gitignore
+###############################################################################
+
+
+# LiveKit/Egress configs are RENDERED from .env by render-config.sh and contain
+# the API secret. Keep only the *.template sources under version control.
+Infrastructure/config/livekit.yaml
+Infrastructure/config/egress.yaml
+
+# ASP.NET dev launch profile — carries connection strings / passwords.
+**/Properties/launchSettings.json
+
+# Corporate TLS-inspection / build CA certs dropped into build contexts.
+**/certs/*.crt
+**/certs/*.cer
+**/certs/*.pem
+**/certs/*.key
+**/certs/*.der
+
+# ---- Runtime data / bind-mount volumes ----
+minio-data/
+**/minio-data/
+pgdata/
+mssql-data/
+
+# ---- Docker image export artifacts (docker save) ----
+*.tar
+*.tar.gz
+
+# ---- .NET build output ----
+bin/
+obj/
+publish/
+out/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+*.user
+*.suo
+*.userprefs
+project.lock.json
+artifacts/
+TestResults/
+.vs/
+
+# ---- NuGet ----
+*.nupkg
+*.snupkg
+**/packages/*
+!**/packages/build/
+
+# ---- JetBrains Rider / ReSharper ----
+.idea/
+*.sln.iml
+_ReSharper*/
+*.DotSettings.user
+
+# ---- Visual Studio Code ----
+.vscode/
+
+# ---- OS junk ----
+.DS_Store
+.AppleDouble
+Thumbs.db
+ehthumbs.db
+desktop.ini
+
+# ---- Logs / temp ----
+*.log
+*.tmp
+*.bak

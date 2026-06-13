@@ -1,0 +1,252 @@
+{
+  "info": {
+    "name": "Communication API",
+    "_postman_id": "b1e7c0de-1ea5-4c0a-9a31-communication01",
+    "description": "Video/audio visitation API (.NET 8).\n\n**Run order (Collection Runner) — requests chain via collection variables:**\n1. People → List inmates  (saves `inmateId`)\n2. People → List authorized persons  (saves `personId`)\n3. Visits → Create visit  (saves `visitId`, `roomId`)\n4. Access → Get LiveKit token  (uses `personId` + `roomId`)\n\nSet `baseUrl` in the collection variables:\n- docker-compose: `http://localhost:7001`\n- local `dotnet run`: e.g. `http://localhost:8090`\n\nSwagger UI lives at `{{baseUrl}}/swagger`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:7001", "type": "string" },
+    { "key": "inmateId", "value": "", "type": "string" },
+    { "key": "personId", "value": "", "type": "string" },
+    { "key": "personType", "value": "Authorized", "type": "string" },
+    { "key": "visitId", "value": "", "type": "string" },
+    { "key": "roomId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "People",
+      "item": [
+        {
+          "name": "List inmates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/inmates", "host": ["{{baseUrl}}"], "path": ["api", "inmates"] },
+            "description": "Returns every inmate with all fields."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const list = pm.response.json();",
+                  "if (Array.isArray(list) && list.length) {",
+                  "  pm.collectionVariables.set('inmateId', list[0].id);",
+                  "  console.log('inmateId =', list[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List authorized persons",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/authorized-persons", "host": ["{{baseUrl}}"], "path": ["api", "authorized-persons"] },
+            "description": "Returns every authorized visitor with all fields (incl. inmateId)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const list = pm.response.json();",
+                  "if (Array.isArray(list) && list.length) {",
+                  "  // prefer a visitor that belongs to the captured inmate, else the first",
+                  "  const inmateId = pm.collectionVariables.get('inmateId');",
+                  "  const match = list.find(p => p.inmateId === inmateId) || list[0];",
+                  "  pm.collectionVariables.set('personId', match.id);",
+                  "  pm.collectionVariables.set('personType', 'Authorized');",
+                  "  console.log('personId =', match.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Visits",
+      "item": [
+        {
+          "name": "Create visit",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"inmateId\": \"{{inmateId}}\",\n  \"personId\": \"{{personId}}\",\n  \"scheduledAt\": null,\n  \"durationMin\": 30\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{baseUrl}}/api/visits", "host": ["{{baseUrl}}"], "path": ["api", "visits"] },
+            "description": "Schedules a visit and returns the generated LiveKit room id (UUID)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const v = pm.response.json();",
+                  "pm.collectionVariables.set('visitId', v.visitId);",
+                  "pm.collectionVariables.set('roomId', v.roomId);",
+                  "console.log('visitId =', v.visitId, '| roomId =', v.roomId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List all visits",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/visits", "host": ["{{baseUrl}}"], "path": ["api", "visits"] },
+            "description": "Returns every visit with all fields."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"] }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Access",
+      "item": [
+        {
+          "name": "Get LiveKit token (person + room)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"personId\": \"{{personId}}\",\n  \"personType\": \"{{personType}}\",\n  \"roomId\": \"{{roomId}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{baseUrl}}/api/token", "host": ["{{baseUrl}}"], "path": ["api", "token"] },
+            "description": "Exchanges a person (inmate|authorized) + room id for a LiveKit JWT.\npersonType is \"Inmate\" or \"Authorized\"."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "const t = pm.response.json();",
+                  "pm.test('has token', () => pm.expect(t.token).to.be.a('string').and.not.empty);",
+                  "console.log('room =', t.room, '| identity =', t.identity);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Recordings",
+      "item": [
+        {
+          "name": "Composite now",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actor\": \"officer.test\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{baseUrl}}/api/visits/{{visitId}}/composite-now", "host": ["{{baseUrl}}"], "path": ["api", "visits", "{{visitId}}", "composite-now"] },
+            "description": "Bumps this visit's composite job to high priority, or returns the cached recording."
+          }
+        },
+        {
+          "name": "Get playback URL",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/visits/{{visitId}}/playback?actor=officer.test",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "visits", "{{visitId}}", "playback"],
+              "query": [{ "key": "actor", "value": "officer.test" }]
+            },
+            "description": "Returns a short-lived pre-signed URL to the final recording (404 until composited)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Visits (legacy token)",
+      "item": [
+        {
+          "name": "Get join token by visit id",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identity\": \"officer-1\",\n  \"name\": \"Officer One\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{baseUrl}}/api/visits/{{visitId}}/token", "host": ["{{baseUrl}}"], "path": ["api", "visits", "{{visitId}}", "token"] },
+            "description": "Legacy: mints a token for a visit by id with a caller-supplied identity. Prefer POST /api/token."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "item": [
+        {
+          "name": "LiveKit webhook (server-to-server)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/webhook+json" },
+              { "key": "Authorization", "value": "<LiveKit-signed-JWT>", "description": "Normally set by LiveKit; required for signature verification (else 401)." }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"event\": \"participant_joined\",\n  \"room\": { \"name\": \"{{roomId}}\" },\n  \"participant\": { \"identity\": \"authorized-...\" }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{baseUrl}}/webhooks/livekit", "host": ["{{baseUrl}}"], "path": ["webhooks", "livekit"] },
+            "description": "Called by LiveKit, not by clients. Without a valid signed Authorization header this returns 401 — included here only for reference."
+          }
+        }
+      ]
+    },
+    {
+      "name": "System",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/health", "host": ["{{baseUrl}}"], "path": ["health"] }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": ["pm.test('200 OK', () => pm.response.to.have.status(200));"] }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
